@@ -11,7 +11,7 @@ function err(msg,status=400){return reply({error:msg},status)}
 function valid(s){return typeof s==='string'&&/^[a-f0-9]{48}$/.test(s)}
 async function getEvent(db,id){return valid(id)?db.prepare('SELECT id,admin_hash FROM events WHERE id=?').bind(id).first():null}
 async function rate(db,id,bucket,lim){const w=Math.floor(Date.now()/900000);const x=await db.prepare('INSERT INTO attempts(event_id,bucket,window,count) VALUES (?,?,?,1) ON CONFLICT(event_id,bucket,window) DO UPDATE SET count=count+1 RETURNING count').bind(id,bucket,w).first();return x.count<=lim}
-async function checkParticipant(db,event,id,pin,ip){if(!valid(id)||typeof pin!=='string'||!/^\d{3}$/.test(pin))return null;if(!await rate(db,event,'ip:'+ip,35)||!await rate(db,event,'p:'+id,8))return 'limited';const p=await db.prepare('SELECT id,name,pin_hash,target_id,drawn_at FROM participants WHERE event_id=? AND id=?').bind(event,id).first();if(!p||p.pin_hash!==await hash(event+':'+id+':'+pin))return null;return p}
+async function checkParticipant(db,event,id,pin,ip){if(!valid(id)||typeof pin!=='string'||!/^\d{3}$/.test(pin))return null;if(!await rate(db,event,'ip:'+ip,100)||!await rate(db,event,'p:'+id,8))return 'limited';const p=await db.prepare('SELECT id,name,pin_hash,target_id,drawn_at FROM participants WHERE event_id=? AND id=?').bind(event,id).first();if(!p||p.pin_hash!==await hash(event+':'+id+':'+pin))return null;return p}
 export default {async fetch(req,env){try{
  const url=new URL(req.url),path=url.pathname,db=env.DB;
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:{'Access-Control-Allow-Origin':allowedOrigin,'Access-Control-Allow-Methods':'GET,POST,OPTIONS','Access-Control-Allow-Headers':'Content-Type','Access-Control-Max-Age':'3600'}});
@@ -39,7 +39,8 @@ export default {async fetch(req,env){try{
   const p=await checkParticipant(db,e.id,body.id,body.pin,req.headers.get('CF-Connecting-IP')||'unknown');if(p==='limited')return err('Слишком много попыток. Попробуйте через 15 минут.',429);if(!p)return err('Неверное имя или код.',401);
   const draw=path==='/api/draw';let drawn=p.drawn_at;if(draw){const row=await db.prepare("UPDATE participants SET drawn_at=COALESCE(drawn_at,datetime('now')) WHERE event_id=? AND id=? RETURNING drawn_at").bind(e.id,p.id).first();drawn=row.drawn_at;}
   const recipient=drawn?await db.prepare('SELECT name FROM participants WHERE event_id=? AND id=?').bind(e.id,p.target_id).first():null;
-  return reply({name:p.name,drawn:!!drawn,recipient:recipient?.name||null});
+  const eligible=await db.prepare('SELECT q.name FROM participants q WHERE q.event_id=? AND q.id<>? AND NOT EXISTS (SELECT 1 FROM participants r WHERE r.event_id=q.event_id AND r.target_id=q.id AND r.drawn_at IS NOT NULL AND r.id<>?) ORDER BY q.name').bind(e.id,p.id,p.id).all();
+  return reply({name:p.name,drawn:!!drawn,recipient:recipient?.name||null,options:eligible.results.map(x=>x.name)});
  }
  return err('Не найдено',404);
  }catch(e){console.error(e.message);return err('Сервис временно недоступен. Попробуйте позже.',500)}}};
