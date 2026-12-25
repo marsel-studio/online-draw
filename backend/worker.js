@@ -37,10 +37,10 @@ export default {async fetch(req,env){try{
  }
  if(path==='/api/login'||path==='/api/draw'){
   const p=await checkParticipant(db,e.id,body.id,body.pin,req.headers.get('CF-Connecting-IP')||'unknown');if(p==='limited')return err('Слишком много попыток. Попробуйте через 15 минут.',429);if(!p)return err('Неверное имя или код.',401);
-  const draw=path==='/api/draw';let drawn=p.drawn_at;if(draw){const row=await db.prepare("UPDATE participants SET drawn_at=COALESCE(drawn_at,datetime('now')) WHERE event_id=? AND id=? RETURNING drawn_at").bind(e.id,p.id).first();drawn=row.drawn_at;}
+  const draw=path==='/api/draw';let drawn=p.drawn_at,firstDraw=false;if(draw){const row=await db.prepare("UPDATE participants SET drawn_at=datetime('now') WHERE event_id=? AND id=? AND drawn_at IS NULL RETURNING drawn_at").bind(e.id,p.id).first();firstDraw=!!row;drawn=row?.drawn_at||(await db.prepare('SELECT drawn_at FROM participants WHERE event_id=? AND id=?').bind(e.id,p.id).first())?.drawn_at;}
   const recipient=drawn?await db.prepare('SELECT name FROM participants WHERE event_id=? AND id=?').bind(e.id,p.target_id).first():null;
   const eligible=await db.prepare('SELECT q.name FROM participants q WHERE q.event_id=? AND q.id<>? AND NOT EXISTS (SELECT 1 FROM participants r WHERE r.event_id=q.event_id AND r.target_id=q.id AND r.drawn_at IS NOT NULL AND r.id<>?) ORDER BY q.name').bind(e.id,p.id,p.id).all();
-  return reply({name:p.name,drawn:!!drawn,recipient:recipient?.name||null,options:eligible.results.map(x=>x.name)});
+  return reply({name:p.name,drawn:!!drawn,first_draw:firstDraw,recipient:recipient?.name||null,options:eligible.results.map(x=>x.name)});
  }
  return err('Не найдено',404);
  }catch(e){console.error(e.message);return err('Сервис временно недоступен. Попробуйте позже.',500)}}};
