@@ -31,6 +31,14 @@ export default {async fetch(req,env){try{
  if(path==='/api/list'){
   const p=await db.prepare('SELECT id,name FROM participants WHERE event_id=? ORDER BY name').bind(e.id).all();return reply({participants:p.results});
  }
+ if(path==='/api/reset'){
+  if(!valid(body.admin)||await hash(body.admin)!==e.admin_hash||body.confirm!=='RESET')return err('Нет доступа',403);
+  const rows=(await db.prepare('SELECT id FROM participants WHERE event_id=? ORDER BY id').bind(e.id).all()).results;
+  if(rows.length!==12)return err('Список участников не найден.',409);
+  const ids=rows.map(x=>x.id),targets=derange(ids),q=[db.prepare("UPDATE participants SET target_id='reset-'||id,drawn_at=NULL WHERE event_id=?").bind(e.id)];
+  for(let i=0;i<ids.length;i++)q.push(db.prepare('UPDATE participants SET target_id=? WHERE event_id=? AND id=?').bind(targets[i],e.id,ids[i]));
+  await db.batch(q);await db.prepare('DELETE FROM attempts WHERE event_id=?').bind(e.id).run();return reply({ok:true,count:ids.length});
+ }
  if(path==='/api/admin'){
   if(!valid(body.admin)||await hash(body.admin)!==e.admin_hash)return err('Нет доступа',403);
   const r=await db.prepare('SELECT p.name AS giver,CASE WHEN p.drawn_at IS NOT NULL THEN t.name ELSE NULL END AS recipient,p.drawn_at AS drawn_at FROM participants p JOIN participants t ON p.event_id=t.event_id AND p.target_id=t.id WHERE p.event_id=? ORDER BY p.name').bind(e.id).all();return reply({results:r.results});
