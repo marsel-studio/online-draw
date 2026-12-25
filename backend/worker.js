@@ -41,13 +41,16 @@ export default {async fetch(req,env){try{
  }
  if(path==='/api/admin'){
   if(!valid(body.admin)||await hash(body.admin)!==e.admin_hash)return err('Нет доступа',403);
-  const r=await db.prepare('SELECT p.name AS giver,CASE WHEN p.drawn_at IS NOT NULL THEN t.name ELSE NULL END AS recipient,p.drawn_at AS drawn_at FROM participants p JOIN participants t ON p.event_id=t.event_id AND p.target_id=t.id WHERE p.event_id=? ORDER BY p.name').bind(e.id).all();return reply({results:r.results});
+  const unlockAt='2026-12-31T10:00:00.000Z';
+  const stats=await db.prepare('SELECT COUNT(*) AS total,COALESCE(SUM(CASE WHEN drawn_at IS NOT NULL THEN 1 ELSE 0 END),0) AS drawn FROM participants WHERE event_id=?').bind(e.id).first();
+  if(Date.now()<Date.parse(unlockAt))return reply({locked:true,unlock_at:unlockAt,total:stats.total,drawn:stats.drawn});
+  const r=await db.prepare('SELECT p.name AS giver,CASE WHEN p.drawn_at IS NOT NULL THEN t.name ELSE NULL END AS recipient,p.drawn_at AS drawn_at FROM participants p JOIN participants t ON p.event_id=t.event_id AND p.target_id=t.id WHERE p.event_id=? ORDER BY p.name').bind(e.id).all();return reply({locked:false,unlock_at:unlockAt,total:stats.total,drawn:stats.drawn,results:r.results});
  }
  if(path==='/api/login'||path==='/api/draw'){
   const p=await checkParticipant(db,e.id,body.id,body.pin,req.headers.get('CF-Connecting-IP')||'unknown');if(p==='limited')return err('Слишком много попыток. Попробуйте через 15 минут.',429);if(!p)return err('Неверное имя или код.',401);
   const draw=path==='/api/draw';let drawn=p.drawn_at,firstDraw=false;if(draw){const row=await db.prepare("UPDATE participants SET drawn_at=datetime('now') WHERE event_id=? AND id=? AND drawn_at IS NULL RETURNING drawn_at").bind(e.id,p.id).first();firstDraw=!!row;drawn=row?.drawn_at||(await db.prepare('SELECT drawn_at FROM participants WHERE event_id=? AND id=?').bind(e.id,p.id).first())?.drawn_at;}
   const recipient=drawn?await db.prepare('SELECT name FROM participants WHERE event_id=? AND id=?').bind(e.id,p.target_id).first():null;
-  const eligible=await db.prepare('SELECT q.name FROM participants q WHERE q.event_id=? AND q.id<>? AND NOT EXISTS (SELECT 1 FROM participants r WHERE r.event_id=q.event_id AND r.target_id=q.id AND r.drawn_at IS NOT NULL AND r.id<>?) ORDER BY q.name').bind(e.id,p.id,p.id).all();
+  const eligible=await db.prepare('SELECT q.name FROM participants q WHERE q.event_id=? AND q.id<>? ORDER BY q.name').bind(e.id,p.id).all();
   return reply({name:p.name,drawn:!!drawn,first_draw:firstDraw,recipient:recipient?.name||null,options:eligible.results.map(x=>x.name)});
  }
  return err('Не найдено',404);
